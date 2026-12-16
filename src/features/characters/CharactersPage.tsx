@@ -9,8 +9,11 @@ import {
   fetchAccountCollection,
   saveAccountCollection,
 } from "../../utils/accountCollectionApi";
+import RulesVersionSelector, {
+  type RulesVersion,
+} from "../../components/RulesVersionSelector";
 
-const API_BASE_URL = "https://www.dnd5eapi.co/api/2014";
+const API_ORIGIN = "https://www.dnd5eapi.co";
 const MAX_PORTRAIT_BYTES = 2 * 1024 * 1024;
 const MAX_CHARACTER_IMPORT_BYTES = 20 * 1024 * 1024;
 const CHARACTER_EXPORT_FORMAT = "le-grimoire-characters";
@@ -156,9 +159,12 @@ function getErrorMessage(error: unknown) {
     : "Une erreur inattendue est survenue. Réessayez.";
 }
 
-async function fetchWeaponOptions(signal: AbortSignal) {
+async function fetchWeaponOptions(
+  rulesVersion: RulesVersion,
+  signal: AbortSignal,
+) {
   const response = await fetch(
-    `${API_BASE_URL}/equipment-categories/weapon`,
+    `${API_ORIGIN}/api/${rulesVersion}/equipment-categories/weapon`,
     {
       signal,
       headers: { Accept: "application/json", "Accept-Language": "fr-FR" },
@@ -337,11 +343,18 @@ function parseCharacterCollection(items: unknown[]): Character[] {
   return validCharacters;
 }
 
-async function fetchOptions(category: string, signal: AbortSignal) {
-  const response = await fetch(`${API_BASE_URL}/${category}?limit=1000`, {
-    signal,
-    headers: { Accept: "application/json", "Accept-Language": "fr-FR" },
-  });
+async function fetchOptions(
+  category: string,
+  rulesVersion: RulesVersion,
+  signal: AbortSignal,
+) {
+  const response = await fetch(
+    `${API_ORIGIN}/api/${rulesVersion}/${category}?limit=1000`,
+    {
+      signal,
+      headers: { Accept: "application/json", "Accept-Language": "fr-FR" },
+    },
+  );
   if (!response.ok) {
     throw new Error(`L’API a répondu avec le statut ${response.status}.`);
   }
@@ -358,11 +371,18 @@ async function fetchOptions(category: string, signal: AbortSignal) {
   );
 }
 
-async function fetchRelatedOptions(path: string, signal: AbortSignal) {
-  const response = await fetch(`${API_BASE_URL}/${path}?limit=1000`, {
-    signal,
-    headers: { Accept: "application/json", "Accept-Language": "fr-FR" },
-  });
+async function fetchRelatedOptions(
+  path: string,
+  rulesVersion: RulesVersion,
+  signal: AbortSignal,
+) {
+  const response = await fetch(
+    `${API_ORIGIN}/api/${rulesVersion}/${path}?limit=1000`,
+    {
+      signal,
+      headers: { Accept: "application/json", "Accept-Language": "fr-FR" },
+    },
+  );
   if (!response.ok) {
     throw new Error(`L’API a répondu avec le statut ${response.status}.`);
   }
@@ -619,6 +639,7 @@ export default function CharactersPage({
   storageKey: string;
   databaseEnabled: boolean;
 }) {
+  const [rulesVersion, setRulesVersion] = useState<RulesVersion>("2014");
   const [stored] = useState(() => loadCharacters(storageKey));
   const [characters, setCharacters] = useState(stored.characters);
   const [storageError, setStorageError] = useState(stored.error);
@@ -671,12 +692,22 @@ export default function CharactersPage({
   useEffect(() => {
     const controller = new AbortController();
     setIsLoadingOptions(true);
+    setApiError(null);
+    setLists({
+      races: [],
+      classes: [],
+      backgrounds: [],
+      equipment: [],
+      weapons: [],
+      magicItems: [],
+      spells: [],
+    });
     Promise.all([
       listCategories.map(async ([key, category]) => [
         key,
-        await fetchOptions(category, controller.signal),
+        await fetchOptions(category, rulesVersion, controller.signal),
       ] as const),
-      fetchWeaponOptions(controller.signal).then(
+      fetchWeaponOptions(rulesVersion, controller.signal).then(
         (weapons) => ["weapons", weapons] as const,
       ),
     ].flat())
@@ -692,7 +723,7 @@ export default function CharactersPage({
         if (!controller.signal.aborted) setIsLoadingOptions(false);
       });
     return () => controller.abort();
-  }, []);
+  }, [rulesVersion]);
 
   useEffect(() => {
     if (!shouldPersist) return;
@@ -789,13 +820,21 @@ export default function CharactersPage({
     const requests: Promise<void>[] = [];
     if (selectedRace) {
       requests.push(
-        fetchRelatedOptions(`races/${selectedRace.index}/subraces`, controller.signal)
+        fetchRelatedOptions(
+          `races/${selectedRace.index}/subraces`,
+          rulesVersion,
+          controller.signal,
+        )
           .then(setSubraces),
       );
     }
     if (selectedClass) {
       requests.push(
-        fetchRelatedOptions(`classes/${selectedClass.index}/subclasses`, controller.signal)
+        fetchRelatedOptions(
+          `classes/${selectedClass.index}/subclasses`,
+          rulesVersion,
+          controller.signal,
+        )
           .then(setSubclasses),
       );
     }
@@ -805,7 +844,7 @@ export default function CharactersPage({
       }
     });
     return () => controller.abort();
-  }, [selectedClass, selectedRace]);
+  }, [selectedClass, selectedRace, rulesVersion]);
 
   function updateForm<K extends keyof CharacterForm>(
     key: K,
@@ -1094,8 +1133,14 @@ export default function CharactersPage({
           </p>
           <h1>Vos <em>personnages.</em></h1>
           <p className="campaigns-intro">
-            Créez et retrouvez les fiches de vos héros de D&amp;D 5e (2014).
+            Créez et retrouvez les fiches de vos héros de D&amp;D 5e ({rulesVersion}).
           </p>
+          <RulesVersionSelector
+            value={rulesVersion}
+            onChange={setRulesVersion}
+            disabledVersions={["2024"]}
+            disabledReason="Les données 2024 ne sont pas encore disponibles pour les personnages."
+          />
         </div>
         <div className="campaign-data-actions character-data-actions">
           <button
@@ -1360,7 +1405,9 @@ export default function CharactersPage({
           >
             <div className="campaign-modal-heading">
               <div>
-                <p className="eyebrow section-eyebrow">Fiche D&amp;D · Édition 2014</p>
+                <p className="eyebrow section-eyebrow">
+                  Fiche D&amp;D · Édition {rulesVersion}
+                </p>
                 <h2 id="character-form-title">
                   {editingId ? "Modifier le personnage" : "Créer un personnage"}
                 </h2>

@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import MarkdownContent from "../../components/MarkdownContent";
+import RulesVersionSelector, {
+  type RulesVersion,
+} from "../../components/RulesVersionSelector";
 import { isRecord } from "../../utils/isRecord";
 
 const encyclopediaCategories = [
@@ -52,7 +55,15 @@ type RacialTraitDescription = {
 };
 
 const API_ORIGIN = "https://www.dnd5eapi.co";
-const API_BASE_URL = `${API_ORIGIN}/api/2014`;
+
+function getVersionedApiUrl(path: string, version: RulesVersion) {
+  const url = new URL(path, API_ORIGIN);
+  url.pathname = url.pathname.replace(
+    /^\/api\/(?:2014|2024)(?=\/)/,
+    `/api/${version}`,
+  );
+  return url.toString();
+}
 
 function normalizeSearchText(value: string) {
   return value
@@ -583,7 +594,13 @@ async function fetchApiJson(url: string, signal: AbortSignal): Promise<unknown> 
   return response.json() as Promise<unknown>;
 }
 
-function RacialTraitDescriptions({ value }: { value: unknown }) {
+function RacialTraitDescriptions({
+  value,
+  rulesVersion,
+}: {
+  value: unknown;
+  rulesVersion: RulesVersion;
+}) {
   const [traits, setTraits] = useState<RacialTraitDescription[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -599,7 +616,7 @@ function RacialTraitDescriptions({ value }: { value: unknown }) {
     Promise.all(
       references.map(async (reference) => {
         const response = await fetchApiJson(
-          new URL(reference.url, API_ORIGIN).toString(),
+          getVersionedApiUrl(reference.url, rulesVersion),
           controller.signal,
         );
         if (
@@ -648,7 +665,7 @@ function RacialTraitDescriptions({ value }: { value: unknown }) {
       });
 
     return () => controller.abort();
-  }, [value, request]);
+  }, [value, request, rulesVersion]);
 
   if (isLoading) {
     return (
@@ -694,6 +711,7 @@ function RacialTraitDescriptions({ value }: { value: unknown }) {
 }
 
 export default function EncyclopediaPage() {
+  const [rulesVersion, setRulesVersion] = useState<RulesVersion>("2014");
   const [categoryId, setCategoryId] =
     useState<EncyclopediaCategoryId>("monsters");
   const [search, setSearch] = useState("");
@@ -733,7 +751,10 @@ export default function EncyclopediaPage() {
     setSelectedEntry(null);
     setDetail(null);
 
-    fetchApiJson(`${API_BASE_URL}/${activeCategory.id}`, controller.signal)
+    fetchApiJson(
+      `${API_ORIGIN}/api/${rulesVersion}/${activeCategory.id}`,
+      controller.signal,
+    )
       .then((response) => {
         if (
           !isRecord(response) ||
@@ -764,7 +785,7 @@ export default function EncyclopediaPage() {
       });
 
     return () => controller.abort();
-  }, [activeCategory.id, listRequest]);
+  }, [activeCategory.id, listRequest, rulesVersion]);
 
   useEffect(() => {
     if (!selectedEntry) return;
@@ -773,7 +794,10 @@ export default function EncyclopediaPage() {
     setDetailError(null);
     setIsDetailLoading(true);
 
-    fetchApiJson(new URL(selectedEntry.url, API_ORIGIN).toString(), controller.signal)
+    fetchApiJson(
+      getVersionedApiUrl(selectedEntry.url, rulesVersion),
+      controller.signal,
+    )
       .then((response) => {
         if (!isRecord(response)) {
           throw new Error("Le format de cette fiche est inattendu.");
@@ -794,7 +818,7 @@ export default function EncyclopediaPage() {
       });
 
     return () => controller.abort();
-  }, [selectedEntry]);
+  }, [selectedEntry, rulesVersion]);
 
   useEffect(() => {
     if (!classResource) return;
@@ -805,7 +829,10 @@ export default function EncyclopediaPage() {
     setSubclassFeatures([]);
     setSubclassLevelResources([]);
 
-    fetchApiJson(classResource.url, controller.signal)
+    fetchApiJson(
+      getVersionedApiUrl(classResource.url, rulesVersion),
+      controller.signal,
+    )
       .then(async (response) => {
         const validResponse =
           classResource.id === "class_levels"
@@ -830,11 +857,11 @@ export default function EncyclopediaPage() {
         }
         if (classResource.id === "subclass") {
           const featureCollection = await fetchApiJson(
-            `${classResource.url}/features`,
+            `${getVersionedApiUrl(classResource.url, rulesVersion)}/features`,
             controller.signal,
           );
           const levelResponse = await fetchApiJson(
-            `${classResource.url}/levels`,
+            `${getVersionedApiUrl(classResource.url, rulesVersion)}/levels`,
             controller.signal,
           );
           if (
@@ -868,7 +895,7 @@ export default function EncyclopediaPage() {
           const loadedFeatures = await Promise.all(
             featureReferences.map(async (reference) => {
               const feature = await fetchApiJson(
-                new URL(reference.url, API_ORIGIN).toString(),
+                getVersionedApiUrl(reference.url, rulesVersion),
                 controller.signal,
               );
               if (
@@ -918,7 +945,7 @@ export default function EncyclopediaPage() {
       });
 
     return () => controller.abort();
-  }, [classResource, classResourceRequest]);
+  }, [classResource, classResourceRequest, rulesVersion]);
 
   useEffect(() => {
     if (!classResource) return;
@@ -1022,15 +1049,23 @@ export default function EncyclopediaPage() {
     categoryId === "classes" && detail
       ? (["class_levels", "spells"] as const).flatMap((key) => {
           const path = detail[key];
-          return typeof path === "string" && path.startsWith("/api/2014/")
-            ? [
-                {
-                  id: key,
-                  label: key === "class_levels" ? "Progression des niveaux" : "Liste des sorts",
-                  url: `${API_ORIGIN}${path}?lang=fr-FR`,
-                },
-              ]
-            : [];
+          if (
+            typeof path !== "string" ||
+            !/^\/api\/(?:2014|2024)\//.test(path)
+          ) {
+            return [];
+          }
+          const resourceUrl = new URL(
+            getVersionedApiUrl(path, rulesVersion),
+          );
+          resourceUrl.searchParams.set("lang", "fr-FR");
+          return [
+            {
+              id: key,
+              label: key === "class_levels" ? "Progression des niveaux" : "Liste des sorts",
+              url: resourceUrl.toString(),
+            },
+          ];
         })
       : [];
   const normalizedClassSpellSearch = normalizeSearchText(
@@ -1061,8 +1096,18 @@ export default function EncyclopediaPage() {
             L’<em>Encyclopédie.</em>
           </h1>
           <p className="campaigns-intro">
-            Explorez les références de Donjons &amp; Dragons 5e, édition 2014.
+            Explorez les références de Donjons &amp; Dragons 5e, édition {rulesVersion}.
           </p>
+          <RulesVersionSelector
+            value={rulesVersion}
+            onChange={(version) => {
+              if (version === rulesVersion) return;
+              setRulesVersion(version);
+              setSelectedEntry(null);
+              setDetail(null);
+              setClassResource(null);
+            }}
+          />
         </div>
         <a className="encyclopedia-source" href="https://docs.dnd5eapi.co/" target="_blank" rel="noreferrer">
           Données fournies par D&amp;D 5e API <span aria-hidden="true">↗</span>
@@ -1243,7 +1288,7 @@ export default function EncyclopediaPage() {
                                     typeof detail.name === "string"
                                       ? detail.name
                                       : undefined,
-                                  url: new URL(reference.url, API_ORIGIN).toString(),
+                                  url: getVersionedApiUrl(reference.url, rulesVersion),
                                 })
                               }
                             >
@@ -1262,7 +1307,10 @@ export default function EncyclopediaPage() {
                   return (
                     <section className="encyclopedia-detail-section" key={key}>
                       <h3>{label}</h3>
-                      <RacialTraitDescriptions value={value} />
+                      <RacialTraitDescriptions
+                        value={value}
+                        rulesVersion={rulesVersion}
+                      />
                     </section>
                   );
                 }
@@ -1539,7 +1587,10 @@ export default function EncyclopediaPage() {
                     >
                       <h3>{getEncyclopediaFieldLabel(key)}</h3>
                       {key === "racial_traits" ? (
-                        <RacialTraitDescriptions value={value} />
+                        <RacialTraitDescriptions
+                          value={value}
+                          rulesVersion={rulesVersion}
+                        />
                       ) : (
                         <EncyclopediaApiValue value={value} />
                       )}
